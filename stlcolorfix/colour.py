@@ -54,10 +54,21 @@ def lab_to_rgb(lab: np.ndarray) -> np.ndarray:
     return np.clip(c * 255, 0, 255)
 
 
+# Lightness counts for less than hue/chroma when grouping colours: in photos the
+# same paint shows up lighter or darker depending on the light.
+L_WEIGHT = 0.5
+
+
+def _wlab(rgb: np.ndarray) -> np.ndarray:
+    lab = rgb_to_lab(rgb)
+    lab[..., 0] *= L_WEIGHT
+    return lab
+
+
 def kmeans_palette(colours_rgb: np.ndarray, k: int, weights: np.ndarray | None = None,
-                   iters: int = 40, seed: int = 0) -> np.ndarray:
-    """Weighted k-means in Lab. Returns (k', 3) RGB centres, k' <= k, sorted light->dark."""
-    lab = rgb_to_lab(colours_rgb)
+                   iters: int = 40, seed: int = 0, merge_distance: float = 15.0) -> np.ndarray:
+    """Weighted k-means in (lightness-weighted) Lab. Returns (k', 3) RGB centres, k' <= k, sorted light->dark."""
+    lab = _wlab(colours_rgb)
     n = len(lab)
     if weights is None:
         weights = np.ones(n)
@@ -74,34 +85,64 @@ def kmeans_palette(colours_rgb: np.ndarray, k: int, weights: np.ndarray | None =
     w_u = w_u[keep]
     k = min(k, len(lab_u))
     rng = np.random.default_rng(seed)
-    # k-means++ init
-    centres = [lab_u[np.argmax(w_u)]]
-    for _ in range(1, k):
-        d = np.min(((lab_u[:, None, :] - np.array(centres)[None]) ** 2).sum(-1), axis=1)
-        p = d * w_u
-        if p.sum() <= 0:
-            break
-        centres.append(lab_u[rng.choice(len(lab_u), p=p / p.sum())])
-    c = np.array(centres)
-    for _ in range(iters):
-        lbl = np.argmin(((lab_u[:, None, :] - c[None]) ** 2).sum(-1), axis=1)
-        new = c.copy()
-        for j in range(len(c)):
-            sel = lbl == j
-            if w_u[sel].sum() > 0:
-                new[j] = (lab_u[sel] * w_u[sel, None]).sum(0) / w_u[sel].sum()
-        if np.allclose(new, c, atol=1e-3):
+
+    def lloyd(c: np.ndarray) -> np.ndarray:
+        for _ in range(iters):
+            lbl = np.argmin(((lab_u[:, None, :] - c[None]) ** 2).sum(-1), axis=1)
+            new = c.copy()
+            for j in range(len(c)):
+                sel = lbl == j
+                if w_u[sel].sum() > 0:
+                    new[j] = (lab_u[sel] * w_u[sel, None]).sum(0) / w_u[sel].sum()
+            if np.allclose(new, c, atol=1e-3):
+                return new
             c = new
+        return c
+
+    def add_seeds(centres: list, n: int) -> list:
+        # k-means++ style, but with weight^0.5 so small, distinct details
+        # (eyes, logos) can still claim a filament
+        for _ in range(n):
+            d = np.min(((lab_u[:, None, :] - np.array(centres)[None]) ** 2).sum(-1), axis=1)
+            p = d * np.sqrt(w_u)
+            if p.sum() <= 0:
+                break
+            centres.append(lab_u[rng.choice(len(lab_u), p=p / p.sum())])
+        return centres
+
+    c = lloyd(np.array(add_seeds([lab_u[np.argmax(w_u)]], k - 1)))
+    # merge near-duplicate colours (one paint split by lighting) and reuse the slot
+    for _ in range(k):
+        dist = np.sqrt(((c[:, None] - c[None]) ** 2).sum(-1)) + np.eye(len(c)) * 1e9
+        i, j = np.unravel_index(np.argmin(dist), dist.shape)
+        if dist[i, j] >= merge_distance or len(c) < 2:
             break
-        c = new
+        keep = [x for n, x in enumerate(c) if n not in (i, j)] + [(c[i] + c[j]) / 2]
+        before = len(keep)
+        keep = add_seeds(keep, k - before)
+        new = lloyd(np.array(keep))
+        nd = np.sqrt(((new[:, None] - new[None]) ** 2).sum(-1)) + np.eye(len(new)) * 1e9
+        if nd.min() >= merge_distance or len(keep) == before:
+            c = new
+            if nd.min() >= merge_distance:
+                break
+        else:
+            c = lloyd(np.array(keep[:before]))  # no distinct colour left to add
+    # final cleanup: drop any remaining duplicates
+    out = []
+    for x in c:
+        if all(np.linalg.norm(x - y) >= merge_distance for y in out):
+            out.append(x)
+    c = lloyd(np.array(out))
     c = c[np.argsort(-c[:, 0])]
+    c[:, 0] /= L_WEIGHT
     return lab_to_rgb(c)
 
 
 def assign_nearest(colours_rgb: np.ndarray, palette_rgb: np.ndarray) -> np.ndarray:
     """Index of the nearest palette colour (Lab distance) for each colour."""
-    a = rgb_to_lab(colours_rgb)
-    p = rgb_to_lab(np.asarray(palette_rgb, dtype=float))
+    a = _wlab(colours_rgb)
+    p = _wlab(np.asarray(palette_rgb, dtype=float))
     out = np.empty(len(a), dtype=np.int64)
     step = 200_000
     for s in range(0, len(a), step):

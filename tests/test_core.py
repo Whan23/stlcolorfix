@@ -103,3 +103,23 @@ def test_textured_transfer_aligns_y_up(tmp_path):
     upper, lower = c[:, 2] > 5, c[:, 2] < -5
     assert (rgb[upper, 1] - rgb[upper, 0]).mean() > 150
     assert np.abs(rgb[lower, 1] - rgb[lower, 0]).mean() < 30
+
+
+def test_white_part_on_white_background_is_kept():
+    from stlcolorfix.sources.projection import subject_mask
+    a = np.full((100, 100, 3), 255, np.uint8)
+    a[20:80, 20:80] = (200, 30, 30)
+    a[40:60, 40:60] = (250, 250, 250)  # white patch inside the red object
+    rgb, mask = subject_mask(Image.fromarray(a))
+    assert mask[50, 50] and mask[25, 25] and not mask[5, 5]
+
+
+def test_shading_removed():
+    from stlcolorfix.sources.projection import remove_shading
+    rng = np.random.default_rng(0)
+    n = rng.normal(size=(2000, 3))
+    n /= np.linalg.norm(n, axis=1, keepdims=True)
+    shade = 0.4 + 0.6 * np.clip(n @ [0, -0.6, 0.8], 0, 1)
+    rgb = np.array([200.0, 30, 30]) * shade[:, None]
+    out = remove_shading(rgb, n, np.ones(len(n)))
+    assert np.std(out[:, 0]) < 0.5 * np.std(rgb[:, 0])

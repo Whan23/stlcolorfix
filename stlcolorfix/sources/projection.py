@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import trimesh
 from PIL import Image
+from scipy import ndimage
 
 from ..colour import rgb_to_lab
 from .fill import fill_unknown
@@ -38,7 +39,41 @@ class ViewImage:
     offset: tuple[float, float] = (0.0, 0.0)  # fraction of subject box (x right, y up)
     scale: float = 1.0
     bg_tolerance: float = 12.0    # Lab distance treated as background
+    fix_shading: bool = True      # compensate for lighting/shadows in photos
     extra: dict = field(default_factory=dict)
+
+
+def remove_shading(rgb: np.ndarray, normals: np.ndarray, weights: np.ndarray) -> np.ndarray:
+    """Undo lighting in photographed colours.
+
+    Fits log-luminance as a linear function of the surface normal (a first-order
+    lighting model) with a robust re-weighted least squares, then divides it out,
+    so the same paint gets the same colour on lit and shaded sides.
+    """
+    if len(rgb) < 50:
+        return rgb
+    c = np.clip(rgb / 255.0, 0, 1)
+    lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    lum = lin @ np.array([0.2126, 0.7152, 0.0722])
+    y = np.log(lum + 0.02)
+    X = np.concatenate([np.ones((len(y), 1)), normals], 1)
+    w = weights.astype(float).copy()
+    beta = np.zeros(4)
+    for _ in range(4):
+        sw = np.sqrt(w)[:, None]
+        beta, *_ = np.linalg.lstsq(X * sw, y * sw[:, 0], rcond=None)
+        r = y - X @ beta
+        scale = np.median(np.abs(r)) * 1.4826 + 1e-6
+        w = weights / (1 + (r / (2 * scale)) ** 2)  # Cauchy-style down-weighting of albedo changes
+    shade = X[:, 1:] @ beta[1:]
+    # brightly lit faces keep their colour; shadowed ones are brightened
+    order = np.argsort(shade)
+    cw = np.cumsum(weights[order]) / weights.sum()
+    shade -= shade[order][np.searchsorted(cw, 0.8)]
+    factor = np.clip(np.exp(shade), 0.4, 2.5)
+    lin = np.clip(lin / factor[:, None], 0, 1)
+    out = np.where(lin <= 0.0031308, 12.92 * lin, 1.055 * lin ** (1 / 2.4) - 0.055)
+    return out * 255.0
 
 
 def subject_mask(img: Image.Image, bg_tolerance: float = 12.0) -> tuple[np.ndarray, np.ndarray]:
@@ -55,7 +90,11 @@ def subject_mask(img: Image.Image, bg_tolerance: float = 12.0) -> tuple[np.ndarr
     if np.median(np.linalg.norm(border_lab - rgb_to_lab(bg), axis=1)) > bg_tolerance:
         return rgb, np.ones(rgb.shape[:2], bool)
     d = np.linalg.norm(rgb_to_lab(rgb.astype(float)) - rgb_to_lab(bg), axis=-1)
-    mask = d > bg_tolerance
+    # background = background-coloured pixels connected to the picture's border,
+    # so a white part of a white-background object stays part of the object
+    lab, _ = ndimage.label(d <= bg_tolerance)
+    edge = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+    mask = ~np.isin(lab, edge[edge > 0])
     if mask.mean() < 0.01:
         mask[:] = True
     return rgb, mask
@@ -132,8 +171,12 @@ def project_views(mesh: trimesh.Trimesh, views: list[ViewImage], resolution: flo
         cgx, cgy = to_grid(centres)
         cgx = np.clip(cgx, 0, gx - 1)
         cgy = np.clip(cgy, 0, gy - 1)
-        visible = (centres @ d) <= neigh[cgy, cgx] + resolution * 1.5
         facing = -(normals @ d)
+        # on a sloped surface the nearest depth in a 3x3 cell neighbourhood is
+        # legitimately closer than the face itself, by up to ~2 cells * slope
+        slope = np.sqrt(np.clip(1 - facing ** 2, 0, 1)) / np.maximum(facing, 0.1)
+        tol = resolution * (1.5 + 2.0 * slope)
+        visible = (centres @ d) <= neigh[cgy, cgx] + tol
         visible &= facing > min_facing
 
         px, py = to_px(centres)
@@ -144,6 +187,8 @@ def project_views(mesh: trimesh.Trimesh, views: list[ViewImage], resolution: flo
         # small box average (≈ one face footprint) to reduce photo noise
         k = max(1, int(round(resolution * min(sx, sy) / 2)))
         col = _box_sample(rgb, mask, ix[cand], iy[cand], k)
+        if v.fix_shading:
+            col = remove_shading(col, normals[cand], mesh.area_faces[cand])
         out[cand] = col
         best[cand] = facing[cand]
 
