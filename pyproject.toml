@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stlcolorfix"
+version = "0.1.0"
+description = "Colour an uncoloured STL from a reference picture and export a painted Bambu Studio 3MF"
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy", "trimesh>=4", "pillow", "networkx", "rtree"]
+
+[project.optional-dependencies]
+app = ["fastapi", "uvicorn", "python-multipart"]
+dev = ["pytest"]
+
+[project.scripts]
+stlcolorfix = "stlcolorfix.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["stlcolorfix*"]
+
+[tool.setuptools.package-data]
+stlcolorfix = ["web/static/*"]
