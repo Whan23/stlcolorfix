@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>STL Colour Fix</title>
+<style>
+  :root { --bg:#15171c; --panel:#1f2229; --line:#2e323b; --text:#e8e9ec; --muted:#9aa0ab; --accent:#3fb37f; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--text); display:flex; height:100vh; }
+  aside { width:360px; padding:18px; background:var(--panel); border-right:1px solid var(--line); overflow:auto; }
+  main { flex:1; position:relative; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  p.sub { color:var(--muted); margin:0 0 16px; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:18px 0 8px; }
+  label { display:block; margin:6px 0; }
+  input[type=file] { width:100%; color:var(--muted); }
+  input[type=number], input[type=text], input[type=password], select { background:#111318; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 7px; }
+  input[type=number] { width:70px; }
+  .row { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+  .tabs { display:flex; gap:4px; }
+  .tabs button { flex:1; background:#111318; color:var(--muted); border:1px solid var(--line); padding:7px; border-radius:6px; cursor:pointer; }
+  .tabs button.on { color:var(--text); border-color:var(--accent); }
+  .pic { display:flex; gap:6px; align-items:center; margin:6px 0; }
+  .pic img { width:44px; height:44px; object-fit:cover; border-radius:4px; background:#000; }
+  .pic select { flex:1; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chip { display:flex; align-items:center; gap:6px; background:#111318; border:1px solid var(--line); border-radius:14px; padding:3px 8px 3px 3px; }
+  .chip i { width:18px; height:18px; border-radius:50%; display:inline-block; border:1px solid #0006; }
+  .go { width:100%; margin-top:18px; padding:11px; font-size:15px; background:var(--accent); color:#06130d; border:0; border-radius:8px; cursor:pointer; font-weight:600; }
+  .go:disabled { opacity:.5; cursor:wait; }
+  .dl { display:block; text-align:center; margin-top:10px; padding:10px; border:1px solid var(--accent); color:var(--accent); border-radius:8px; text-decoration:none; }
+  #status { color:var(--muted); margin-top:10px; min-height:20px; white-space:pre-wrap; }
+  #status.err { color:#ff7a7a; }
+  #empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--muted); pointer-events:none; }
+  small { color:var(--muted); }
+</style>
+</head>
+<body>
+<aside>
+  <h1>STL Colour Fix</h1>
+  <p class="sub">Uncoloured STL + picture → painted 3MF for Bambu Studio.</p>
+
+  <h2>1. Model</h2>
+  <input id="model" type="file" accept=".stl,.obj,.3mf,.ply">
+
+  <h2>2. Colours from</h2>
+  <div class="tabs">
+    <button id="tabAi" class="on" type="button">AI texture</button>
+    <button id="tabPic" type="button">Project picture</button>
+    <button id="tabTex" type="button">Textured file</button>
+  </div>
+  <div id="aiPane">
+    <label><input id="aiPic" type="file" accept="image/*"></label>
+    <small>One picture of the coloured object. Your AI paint server textures the whole model from it, Meshy-style, then the colours are turned into filaments.</small>
+    <label>Paint server<br><input id="aiServer" type="text" value="http://127.0.0.1:8188" style="width:100%"></label>
+    <label>Token (if set)<br><input id="aiToken" type="password" style="width:100%"></label>
+  </div>
+  <div id="picPane" hidden>
+    <label><input id="pics" type="file" accept="image/*" multiple></label>
+    <div id="picList"></div>
+    <small>Set which side of the model each picture shows. Hidden sides are filled from the nearest colour.</small>
+    <label class="row">Fit picture <select id="fit"><option value="stretch">stretch to model</option><option value="contain">keep proportions</option></select></label>
+  </div>
+  <div id="texPane" hidden>
+    <label><input id="textured" type="file" accept=".glb,.gltf,.obj,.ply,.zip"></label>
+    <small>A textured GLB/OBJ of the same model, for example from AI texturing. It is lined up with your STL automatically.</small>
+  </div>
+
+  <h2>3. Filaments</h2>
+  <label class="row">Number of colours <input id="n" type="number" min="1" max="16" value="4"></label>
+  <label>Or your loaded filaments (hex, comma separated)<br><input id="palette" type="text" placeholder="FFFFFF, 000000, D02020" style="width:100%"></label>
+
+  <h2>4. Detail</h2>
+  <label class="row">Colour detail (mm) <input id="res" type="number" step="0.1" min="0.2" value="0.8"></label>
+  <label class="row">Remove specks under (mm²) <input id="island" type="number" step="1" min="0" value="4"></label>
+  <label class="row">Smoothing passes <input id="smooth" type="number" min="0" max="10" value="2"></label>
+
+  <button id="go" class="go" type="button">Colour it</button>
+  <div id="status"></div>
+  <div id="result" hidden>
+    <h2>Filaments (load in this order)</h2>
+    <div id="chips" class="chips"></div>
+    <a id="dl" class="dl" href="#">Download 3MF for Bambu Studio</a>
+    <a id="dlTex" class="dl" href="#" hidden>Download the AI textured model (GLB)</a>
+  </div>
+</aside>
+<main>
+  <div id="empty">The coloured preview appears here</div>
+  <canvas id="view" style="width:100%;height:100%;display:block"></canvas>
+</main>
+
+<script type="importmap">
+{ "imports": {
+  "three": "/static/vendor/three.module.js",
+  "three/addons/": "/static/vendor/addons/"
+} }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { STLLoader } from "three/addons/loaders/STLLoader.js";
+
+const $ = (id) => document.getElementById(id);
+const VIEWS = ["front", "back", "left", "right", "top", "bottom"];
+let mode = "ai";
+for (const k of ["aiServer", "aiToken"]) {
+  const v = localStorage.getItem("stlcolorfix." + k);
+  if (v) $(k).value = v;
+  $(k).addEventListener("change", () => localStorage.setItem("stlcolorfix." + k, $(k).value));
+}
+let pictures = [];
+
+// ---------- 3D view ----------
+const canvas = $("view");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x15171c);
+const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 10000);
+camera.up.set(0, 0, 1);
+const controls = new OrbitControls(camera, canvas);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444455, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+scene.add(sun);
+let current = null;
+
+function resize() {
+  const r = canvas.getBoundingClientRect();
+  renderer.setSize(r.width, r.height, false);
+  camera.aspect = r.width / Math.max(r.height, 1);
+  camera.updateProjectionMatrix();
+}
+window.addEventListener("resize", resize);
+
+function show(obj) {
+  if (current) scene.remove(current);
+  current = obj;
+  scene.add(obj);
+  const box = new THREE.Box3().setFromObject(obj);
+  const c = box.getCenter(new THREE.Vector3());
+  const s = box.getSize(new THREE.Vector3()).length();
+  controls.target.copy(c);
+  camera.position.copy(c).add(new THREE.Vector3(0, -1.6 * s, 0.6 * s));
+  camera.near = s / 100; camera.far = s * 100; camera.updateProjectionMatrix();
+  sun.position.copy(camera.position);
+  $("empty").style.display = "none";
+}
+
+(function loop() { resize(); controls.update(); sun.position.copy(camera.position); renderer.render(scene, camera); requestAnimationFrame(loop); })();
+
+$("model").addEventListener("change", async () => {
+  const f = $("model").files[0];
+  if (!f || !f.name.toLowerCase().endsWith(".stl")) return;
+  const geo = new STLLoader().parse(await f.arrayBuffer());
+  geo.computeVertexNormals();
+  show(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xbfc3ca, roughness: .7 })));
+});
+
+// ---------- form ----------
+$("tabAi").onclick = () => setMode("ai");
+$("tabPic").onclick = () => setMode("pic");
+$("tabTex").onclick = () => setMode("tex");
+function setMode(m) {
+  mode = m;
+  $("tabAi").classList.toggle("on", m === "ai");
+  $("aiPane").hidden = m !== "ai";
+  $("tabPic").classList.toggle("on", m === "pic");
+  $("tabTex").classList.toggle("on", m === "tex");
+  $("picPane").hidden = m !== "pic";
+  $("texPane").hidden = m !== "tex";
+}
+
+$("pics").addEventListener("change", () => {
+  pictures = [...$("pics").files].map((file, i) => ({ file, view: VIEWS[i] || "front", mirror: false }));
+  const list = $("picList");
+  list.innerHTML = "";
+  pictures.forEach((p) => {
+    const row = document.createElement("div");
+    row.className = "pic";
+    const img = document.createElement("img");
+    img.src = URL.createObjectURL(p.file);
+    const sel = document.createElement("select");
+    VIEWS.forEach((v) => sel.add(new Option(v + " view", v, false, v === p.view)));
+    sel.onchange = () => (p.view = sel.value);
+    const mir = document.createElement("label");
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.onchange = () => (p.mirror = cb.checked);
+    mir.append(cb, " mirror");
+    row.append(img, sel, mir);
+    list.append(row);
+  });
+});
+
+function status(msg, err = false) { $("status").textContent = msg; $("status").className = err ? "err" : ""; }
+
+$("go").onclick = async () => {
+  const model = $("model").files[0];
+  if (!model) return status("Choose an STL first.", true);
+  const fd = new FormData();
+  fd.append("model", model);
+  if (mode === "ai") {
+    const pic = $("aiPic").files[0];
+    if (!pic) return status("Add a picture.", true);
+    fd.append("ai_image", pic);
+    fd.append("ai_server", $("aiServer").value);
+    fd.append("ai_token", $("aiToken").value);
+  } else if (mode === "pic") {
+    if (!pictures.length) return status("Add at least one picture.", true);
+    pictures.forEach((p) => fd.append("images", p.file));
+    fd.append("views", JSON.stringify(pictures.map(({ view, mirror }) => ({ view, mirror }))));
+  } else {
+    const t = $("textured").files[0];
+    if (!t) return status("Choose a textured model.", true);
+    fd.append("textured", t);
+  }
+  fd.append("n_colours", $("n").value);
+  fd.append("palette", $("palette").value);
+  fd.append("resolution", $("res").value);
+  fd.append("min_island", $("island").value);
+  fd.append("smooth", $("smooth").value);
+  fd.append("fit", $("fit").value);
+
+  $("go").disabled = true;
+  $("result").hidden = true;
+  status(mode === "ai" ? "AI texturing on your paint server… this takes one to three minutes." : "Working… large models can take a minute.");
+  try {
+    const r = await fetch("/api/process", { method: "POST", body: fd });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || r.statusText);
+    const gltf = await new GLTFLoader().loadAsync(j.preview);
+    gltf.scene.traverse((o) => {
+      if (!o.isMesh) return;
+      const g = o.geometry;
+      if (!g.attributes.normal) g.computeVertexNormals();
+      const col = g.attributes.color;
+      if (col) {
+        // trimesh stores sRGB colours; three.js expects linear vertex colours
+        for (let i = 0; i < col.count; i++) {
+          const c = new THREE.Color().setRGB(col.getX(i), col.getY(i), col.getZ(i), THREE.SRGBColorSpace);
+          col.setXYZ(i, c.r, c.g, c.b);
+        }
+      }
+      o.material = new THREE.MeshStandardMaterial({ vertexColors: !!col, roughness: .7, flatShading: true });
+    });
+    show(gltf.scene);
+    const chips = $("chips");
+    chips.innerHTML = "";
+    j.palette.forEach((hex, i) => {
+      const c = document.createElement("span");
+      c.className = "chip";
+      c.innerHTML = `<i style="background:${hex}"></i>${i + 1}: ${hex}`;
+      chips.append(c);
+    });
+    $("dl").href = j.download;
+    $("dlTex").hidden = !j.textured;
+    if (j.textured) $("dlTex").href = j.textured;
+    $("result").hidden = false;
+    const seen = mode === "pic" ? `, ${Math.round(j.seen * 100)}% seen in the pictures` : "";
+    status(`${j.faces.toLocaleString()} triangles${seen}.`);
+  } catch (e) {
+    status("Failed: " + e.message, true);
+  } finally {
+    $("go").disabled = false;
+  }
+};
+</script>
+</body>
+</html>
