@@ -20,7 +20,7 @@ own brush painting. You can still touch it up with Studio's paint tool afterward
 Needs Python 3.10+.
 
 ```bash
-pip install "git+https://github.com/Whan23/stlcolorfix.git#egg=stlcolorfix[app]"
+pip install "stlcolorfix[app] @ git+https://github.com/Whan23/stlcolorfix.git"
 ```
 
 ## Use the app
