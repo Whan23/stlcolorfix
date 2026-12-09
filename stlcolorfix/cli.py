@@ -31,8 +31,12 @@ def main(argv: list[str] | None = None) -> int:
     src.add_argument("--image", action="append", type=_view_arg, metavar="PIC[:VIEW[:mirror]]",
                      help="reference picture projected onto the model; VIEW is front/back/left/right/top/bottom "
                           "(repeat for several pictures)")
+    src.add_argument("--ai", metavar="PIC",
+                     help="AI-texture the model from this picture on your paint server (see paint_server/)")
     src.add_argument("--textured", metavar="FILE",
                      help="textured OBJ/GLB of the same model (e.g. from AI texturing) to copy colours from")
+    ap.add_argument("--server", default="http://127.0.0.1:8188", help="paint server URL for --ai")
+    ap.add_argument("--token", help="paint server token (PAINT_TOKEN), if it has one")
     ap.add_argument("-o", "--output", help="output .3mf (default: <model>_colour.3mf)")
     ap.add_argument("-n", "--colours", type=int, default=4, help="number of filaments to pick (default 4, H2C max 7)")
     ap.add_argument("--palette", help="comma-separated hex colours of your loaded filaments, e.g. FFFFFF,000000,D02020")
@@ -51,7 +55,14 @@ def main(argv: list[str] | None = None) -> int:
     mesh = prepare_mesh(a.model, opts)
     print(f"  {len(mesh.faces):,} triangles", file=sys.stderr)
 
-    if a.textured:
+    if a.ai:
+        from .sources.ai_paint import ai_colours
+        print(f"AI texturing on {a.server} (takes a minute or two) ...", file=sys.stderr)
+        out_dir = Path(a.output or a.model).resolve().parent
+        rgb, _, glb = ai_colours(mesh, a.model, Path(a.ai).read_bytes(), Path(a.ai).name,
+                                 a.server, out_dir, token=a.token)
+        print(f"  textured model saved as {glb}", file=sys.stderr)
+    elif a.textured:
         from .sources.textured import transfer_colours
         print(f"Copying colours from {a.textured} ...", file=sys.stderr)
         rgb, _ = transfer_colours(mesh, a.textured)

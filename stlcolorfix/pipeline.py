@@ -38,6 +38,7 @@ class Result:
 
     def preview_mesh(self) -> trimesh.Trimesh:
         m = self.mesh.copy()
+        m.unmerge_vertices()  # hard colour edges: no blending across faces
         cols = np.concatenate([self.palette_rgb[self.labels], np.full((len(self.labels), 1), 255)], 1)
         m.visual = trimesh.visual.ColorVisuals(m, face_colors=cols.astype(np.uint8))
         return m

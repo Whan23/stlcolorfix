@@ -15,9 +15,10 @@ dev = ["pytest"]
 
 [project.scripts]
 stlcolorfix = "stlcolorfix.cli:main"
+stlcolorfix-app = "stlcolorfix.web.server:main"
 
 [tool.setuptools.packages.find]
 include = ["stlcolorfix*"]
 
 [tool.setuptools.package-data]
-stlcolorfix = ["web/static/*"]
+stlcolorfix = ["web/static/*", "web/static/vendor/*", "web/static/vendor/addons/*/*"]
