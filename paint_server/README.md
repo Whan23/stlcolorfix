@@ -9,9 +9,18 @@ back, then turns that into filament colours on your PC.
 **Licence:** Hunyuan3D is under the Tencent Hunyuan community licence, which does not cover the EU, the UK
 or South Korea. Check it fits how you use it.
 
+## AMD Developer Cloud
+
+1. In the AMD Developer Cloud console, create a GPU droplet: **1x MI300X**, image **Quick Start → Vanilla
+   ROCm** (ROCm on the base OS, no Docker container to work around), and add your SSH public key.
+2. Note the droplet's public IP. You log in as `root`: `ssh root@<IP>` (or use **Web Console**).
+3. Follow *Set up* and *Run* below on the droplet, then *Connect from your PC*.
+4. **Billing:** you're charged per GPU-hour while the droplet exists, even when it's powered off.
+   Destroy it when you're done, or take a snapshot first so the next setup is instant.
+
 ## Set up (once) on the GPU machine
 
-On a Linux machine with ROCm, for example an AMD Developer Cloud droplet:
+On a Linux machine with ROCm (for example the droplet above):
 
 ```bash
 git clone https://github.com/Whan23/stlcolorfix.git
